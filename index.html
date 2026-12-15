@@ -1,0 +1,85 @@
+<!doctype html><html lang=en><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1">
+<title>Revenue Engine · Estimate audit</title>
+<style>
+body{background:#f5f5ef;color:#123837;font:16px/1.55 system-ui;margin:5% auto;padding:0 5%;max-width:1000px}
+header,section{display:flex;gap:16px;flex-wrap:wrap;justify-content:space-between}header{border-bottom:1px solid #bccdc6;padding-bottom:18px}
+h1{font-size:clamp(32px,5vw,60px);letter-spacing:-.055em;margin:36px 0 0}
+article{background:white;padding:22px;flex:1;border-radius:14px}article:first-child,button,label{background:#104d46;color:white}strong{font-size:30px;display:block}
+button,label{display:inline-block;font:inherit;border:none;border-radius:8px;padding:10px 16px;cursor:pointer}button{background:#d5e8de;color:#123837}
+table{width:100%;text-align:left;border-collapse:collapse;background:white}td,th{padding:12px;border-bottom:1px solid #dae3df}div{overflow:auto;max-height:420px}small{color:#406d64}
+@media print{div{max-height:none;overflow:visible}button,label,a{display:none}}</style>
+<header><b>◈ &nbsp; Revenue Engine</b><small>HVAC &nbsp; / &nbsp; Browser audit</small></header>
+<h1>Unsold estimate review</h1>
+<p>Compare alternative quotes once per opportunity. The ceiling assumes the highest open option sells in each eligible group. It is neither a forecast nor recovered revenue.</p>
+<label>Open CSV<input hidden type=file id=file accept=".csv"></label> <button id=demo>Load example</button> <a href="sample.csv" download>Sample CSV</a> <button onclick="window.print()">Print summary</button>
+<p id=source role=status></p><section id=cards></section>
+<h2>Opportunity ledger</h2><div><table><thead><tr><th>Opportunity</th><th>Options</th><th>Decision</th><th>Ceiling</th></tr></thead><tbody id=rows></tbody></table></div>
+<p><small>Use anonymized IDs only. One snapshot per estimate, USD subtotals, ISO follow-up dates or blank. Only open or unsold options qualify. Missing IDs, conflicting records and unfamiliar statuses require review. The audit runs in your browser. Use synthetic data only.</small></p>
+<script id=engine>
+const header='opportunity_id,estimate_id,subtotal,status,next_follow_up'
+function audit(csv,today){
+ const lines=csv.replace(/^\uFEFF/,'').trim().split(/\r?\n/)
+ if(lines.shift()!==header||!lines.length)throw Error('Required header and at least one row — '+header)
+ const groups=new Map(),seen=new Map(),bad=new Set()
+ let duplicates=0
+ for(const [i,line] of lines.entries()){
+  const fields=line.split(',').map(x=>x.trim())
+  if(fields.length!==5||line.includes('"'))throw Error('Use five unquoted fields on line '+(i+2))
+  let [id,e,amount,status,date]=fields
+  status=status.toLowerCase()
+  const key=id||'#missing-'+i
+  if(id.startsWith('#'))throw Error('IDs starting with # are reserved')
+  
+  if(!id||!e)bad.add(key)
+  const sig=JSON.stringify([id,e,amount,status,date])
+  if(e&&seen.has(e)){
+   const prev=seen.get(e)
+   if(prev.sig===sig){duplicates++;continue}
+   bad.add(prev.key);bad.add(key)
+  }else if(e)seen.set(e,{key,sig})
+  const cents=Math.round(Number(amount)*100)
+  if(!/^\d{1,9}(\.\d{1,2})?$/.test(amount)||!cents||
+    (date&&(!/^\d{4}-\d\d-\d\d$/.test(date)||isNaN(Date.parse(date))||new Date(date).toISOString().slice(0,10)!==date)))bad.add(key)
+  if(!groups.has(key))groups.set(key,[])
+  groups.get(key).push({status,cents,date})
+ }
+ let total=0,review=0
+ const ledger=[]
+ for(const [id,list] of groups){
+  const any=re=>list.some(x=>re.test(x.status))
+  const won=any(/^(won|sold|completed|accepted)$/),lost=any(/^(dismissed|lost)$/)
+  let decision='Review',value=0
+  if(!bad.has(id)&&!(won&&lost)&&list.every(x=>/^(open|unsold|won|sold|completed|accepted|dismissed|lost)$/.test(x.status))){
+   if(won||lost)decision=won?'Closed · won':'Closed · dismissed'
+   else{
+    value=list.reduce((v,x)=>Math.max(v,x.cents),0)
+    decision=list.some(x=>x.date&&x.date<today)?'Overdue':list.some(x=>!x.date)?'Check follow-up':'Scheduled'
+    total+=value
+   }
+  }
+  if(decision==='Review')review++
+  ledger.push([id,list.length,decision,value])
+ }
+ if(!Number.isSafeInteger(total))throw Error('Total exceeds supported range')
+ return {total,review,duplicates,ledger}
+}
+</script><script>
+const $=id=>document.getElementById(id),money=n=>(n/100).toLocaleString('en-US',{style:'currency',currency:'USD'})
+function show(csv,name){
+ $('cards').replaceChildren();$('rows').replaceChildren()
+ try{
+ const a=audit(csv,new Date().toLocaleDateString('sv-SE'))
+ $('source').textContent=name+' · '+a.ledger.length+' groups · '+a.duplicates+' duplicate rows skipped'
+ for(const [title,n] of [['Open ceiling',money(a.total)],['Overdue groups',a.ledger.filter(x=>x[2]==='Overdue').length],['Needs review',a.review]]){
+ const box=document.createElement('article');box.textContent=title;box.appendChild(document.createElement('strong')).textContent=n;$('cards').append(box)}
+ for(const [id,count,state,n] of a.ledger){
+ const row=$('rows').insertRow()
+ for(const v of [id,count,state,n?money(n):'—'])row.insertCell().textContent=v}
+ }catch(e){$('source').textContent=e.message}
+}
+$('file').onchange=async e=>{const f=e.target.files[0];if(f)show(await f.text(),f.name)}
+$('demo').onclick=()=>show(header+'\n1042,A,7000,open,2026-01-01\n1042,B,9000,open,\n1042,C,13000,open,\n1043,D,6800,sold,\n1044,E,5200,reopened,\n1045,F,1800,open,','Synthetic example')
+$('demo').click()
+</script></html>
+
+
